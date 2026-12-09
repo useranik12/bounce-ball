@@ -6,6 +6,53 @@ function list(selector) {
   try { return Array.prototype.slice.call(document.querySelectorAll(selector)); } catch (e) { return []; }
 }
 
+var xBad = ["__proto__", "prototype", "constructor", "__defineGetter__", "__lookupGetter__"];
+function xP(o, k) {
+  if (o === null || o === undefined) return undefined;
+  if (typeof k === "string" && xBad.indexOf(k) >= 0) return undefined;
+  if (typeof o === "string") return k === "length" ? o.length : undefined;
+  if (Array.isArray(o)) {
+    if (k === "length") return o.length;
+    var i = typeof k === "number" ? k : /^\d+$/.test(k) ? Number(k) : NaN;
+    return Number.isInteger(i) ? o[i] : undefined;
+  }
+  if (typeof o === "object") return Object.prototype.hasOwnProperty.call(o, String(k)) ? o[String(k)] : undefined;
+  return undefined;
+}
+function xT(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (typeof v === "function") return "";
+  return JSON.stringify(v);
+}
+function xE(v, f) {
+  var empty = v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ||
+    (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
+  return empty ? f : v;
+}
+function xI(c, a, b) { return c ? a : b; }
+function xPlus(l, r) {
+  if (typeof l === "number" && typeof r === "number") return l + r;
+  var out = xT(l) + xT(r);
+  if (out.length > 100000) throw new Error("The text is too long.");
+  return out;
+}
+function xQ(l, r) {
+  return l === r || (l != null && r != null && typeof l !== "object" && typeof r !== "object" && String(l) === String(r));
+}
+
+var keptResults = {};
+function keepResult(name, value) {
+  var text;
+  try { text = JSON.stringify(value); } catch (e) { text = undefined; }
+  if (text !== undefined && text.length > 10000000) throw { code: "result-too-large", message: "The result is too large to keep on the page." };
+  keptResults[name] = value === undefined ? null : value;
+  if (typeof stateApi !== "undefined" && stateApi) stateApi.results(name);
+}
+var rx = {};
+(function (k, f) { k.forEach(function (s, i) { rx[s] = f[i]; }); })([], []);
+
 var PLAYER = "[data-nxt-media]";
 var IDLE_MS = 2500;
 function mediaOf(player) { return player.querySelector("[data-nxt-el]"); }
@@ -265,8 +312,9 @@ document.addEventListener("keydown", function (e) {
   else handled = false;
   if (handled) e.preventDefault();
 });
-var stateApi = null; 
-var flowData = {"flows":{"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283"],"endpoint":"/api/auth"};
+var stateApi = null; var fx = [function(s){return xP(s,"fetched_models_btnVAR")},function(s){return xE(xP(xP(s,"fetched_models_btnVAR"),"length"),"Unknown")}];
+
+var flowData = {"flows":{"21bd1b71-0211-4024-8598-fdd60983ad13":{"click":[{"t":"c","node":"4752bf5446640eac","slots":[],"run":true,"r":"fetched_models_btnVAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"isNotEmpty","l":[["fx","0"]],"r":[]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Total Models Fetched ",1],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["false"]}}]}],"other":[]}]},"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283"],"endpoint":"/api/auth","run":"/api/run"};
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var DEFAULTS = {
   required: "This field is required.",
@@ -371,7 +419,11 @@ function valueOf(path, scope) {
   return value;
 }
 function fill(template, scope) {
-  return template.map(function (part) { return typeof part === "string" ? part : toText(valueOf(part, scope)); }).join("");
+  return template.map(function (part) {
+    if (typeof part === "string") return part;
+    if (typeof part === "number") return toText(fx[part](scope));
+    return toText(valueOf(part, scope));
+  }).join("");
 }
 var groupHolds = (function () {
 const lower = (text) => text.trim().toLowerCase();
@@ -421,6 +473,7 @@ function groupHolds(group, valueOf) {
 function holds(c, scope) {
   return groupHolds(c.g, function (path) {
     if (path[0] === "flow") return toText(valueOf(path[1].split("."), scope));
+    if (path[0] === "fx") return toText(fx[Number(path[1])](scope));
     return stateApi ? stateApi.read(path) : "";
   });
 }
@@ -430,11 +483,24 @@ function open(href, replace) {
   navigated = true;
   if (replace) location.replace(href); else location.assign(href);
 }
+/** Download File: a link click on the signed address the server answered with. */
+function download(answer, name) {
+  var url = answer && typeof answer === "object" ? answer.url : null;
+  if (typeof url !== "string") throw { code: "no-url", message: "The file could not be found." };
+  var link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.rel = "noopener";
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 async function ask(step, scope) {
   var values = step.slots.map(function (t) { return fill(t, scope); });
   var response;
   try {
-    response = await fetch(flowData.endpoint, {
+    response = await fetch(step.run ? flowData.run : flowData.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ node: step.node, values: values, search: location.search }),
@@ -639,6 +705,127 @@ function browserAction(type, p) {
   return null;
 }
 
+
+var pickedFiles = {};
+var pickCount = 0;
+var MAX_UPLOAD = 50 * 1024 * 1024;
+function fileAccepted(accept, name, type) {
+  var rules = accept.split(",").map(function (r) { return r.trim().toLowerCase(); }).filter(function (r) { return r !== ""; });
+  if (rules.length === 0) return true;
+  var lowerName = name.toLowerCase();
+  var lowerType = type.toLowerCase();
+  return rules.some(function (rule) {
+    return rule.charAt(0) === "." ? lowerName.slice(-rule.length) === rule
+      : rule.slice(-2) === "/*" ? lowerType.indexOf(rule.slice(0, -1)) === 0
+      : lowerType === rule;
+  });
+}
+function fileProblem(file, accept, maxMb) {
+  var max = Math.min(MAX_UPLOAD, maxMb * 1024 * 1024);
+  if (file.size > max) return file.name + " is larger than " + Math.round(max / 1024 / 1024 * 10) / 10 + " MB.";
+  if (!fileAccepted(accept, file.name, file.type)) return file.name + " is not an accepted kind of file.";
+  return null;
+}
+function chooseFiles(multiple, accept) {
+  return new Promise(function (resolve) {
+    var input = document.createElement("input");
+    input.type = "file";
+    input.multiple = multiple;
+    if (accept) input.accept = accept;
+    input.style.display = "none";
+    function done(files) { input.remove(); resolve(files); }
+    input.addEventListener("change", function () { done(Array.prototype.slice.call(input.files || [])); });
+    input.addEventListener("cancel", function () { done([]); });
+    document.body.append(input);
+    input.click();
+  });
+}
+function keepFile(file) {
+  pickCount += 1;
+  var id = "nxf-" + Date.now().toString(36) + "-" + pickCount;
+  pickedFiles[id] = file;
+  return { id: id, name: file.name, size: file.size, type: file.type };
+}
+function pickedIds(text) {
+  var data = text;
+  if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { return []; } }
+  var items = Array.isArray(data) ? data : [data];
+  return items.filter(function (item) { return item && typeof item === "object" && typeof item.id === "string"; }).map(function (item) { return item.id; });
+}
+function filesOf(text) {
+  var ids = pickedIds(text);
+  if (ids.length === 0) throw { code: "no-files", message: "Choose the files from a Pick File(s) action." };
+  return ids.map(function (id) {
+    var file = pickedFiles[id];
+    if (!file) throw { code: "file-gone", message: "A picked file is no longer kept in the browser." };
+    return file;
+  });
+}
+/** Asks the site's server for a signed upload address, then sends the bytes straight to Supabase. */
+async function storeFile(step, scope, file) {
+  var signed = await ask({ node: step.node, slots: [step.folder, [file.name]], run: true }, scope);
+  if (!signed || typeof signed.url !== "string" || typeof signed.path !== "string") throw { code: "upload-failed", message: "The upload address could not be made." };
+  var body = new FormData();
+  body.append("cacheControl", "3600");
+  body.append("", file);
+  var answer;
+  try {
+    answer = await fetch(signed.url, { method: "PUT", headers: { "x-upsert": step.upsert ? "true" : "false" }, body: body });
+  } catch (e) {
+    throw { code: "upload-failed", message: "The file could not be sent to the storage." };
+  }
+  if (!answer.ok) throw { code: "upload-failed", message: "The storage answered " + answer.status + "." };
+  return { name: file.name, size: file.size, type: file.type, bucket: step.bucket, path: signed.path };
+}
+async function fileAction(step, scope) {
+  var kind = step.k;
+  if (kind === "pick") {
+    var multiple = step.multiple;
+    var accept = fill(step.accept, scope);
+    var maxMb = Math.max(1, numberOf(fill(step.maxMb, scope), 10));
+    var chosen = await chooseFiles(multiple, accept);
+    if (chosen.length === 0) return multiple ? [] : null;
+    var most = multiple ? Math.max(1, numberOf(fill(step.max, scope), 100)) : 1;
+    if (chosen.length > most) throw { code: "too-many", message: "Choose at most " + most + " files." };
+    chosen.forEach(function (file) {
+      var problem = fileProblem(file, accept, maxMb);
+      if (problem) throw { code: "bad-file", message: problem };
+    });
+    if (!step.node) {
+      var kept = chosen.map(keepFile);
+      return multiple ? kept : kept[0];
+    }
+    var stored = [];
+    for (var i = 0; i < chosen.length; i += 1) stored.push(await storeFile(step, scope, chosen[i]));
+    return multiple ? stored : stored[0];
+  }
+  if (kind === "upload") {
+    var all = filesOf(fill(step.files, scope));
+    var out = [];
+    for (var j = 0; j < all.length; j += 1) out.push(await storeFile(step, scope, all[j]));
+    return out;
+  }
+  if (kind === "clear") {
+    pickedIds(fill(step.files, scope)).forEach(function (id) { delete pickedFiles[id]; });
+    return null;
+  }
+  var url = fill(step.url, scope);
+  var target;
+  try { target = new URL(url); } catch (e) { throw { code: "bad-url", message: "The presigned URL is not a web address." }; }
+  if (target.protocol !== "https:" && target.protocol !== "http:") throw { code: "bad-url", message: "The presigned URL is not a web address." };
+  var file = filesOf(fill(step.file, scope))[0];
+  var method = fill(step.method, scope) === "POST" ? "POST" : "PUT";
+  var contentType = fill(step.type, scope) || file.type || "application/octet-stream";
+  var sent;
+  try {
+    sent = await fetch(target.href, { method: method, body: file, headers: { "content-type": contentType } });
+  } catch (e) {
+    throw { code: "s3-failed", message: "The file could not be sent to the storage." };
+  }
+  if (!sent.ok) throw { code: "s3-failed", message: "The storage answered " + sent.status + "." };
+  return { status: sent.status, etag: sent.headers.get("etag") || "" };
+}
+
 async function run(steps, scope) {
   for (var i = 0; i < steps.length; i += 1) {
     var step = steps[i];
@@ -648,6 +835,8 @@ async function run(steps, scope) {
     } else if (step.t === "c") {
       var answer = await ask(step, scope);
       if (step.r) scope[step.r] = answer;
+      if (step.keep && step.r) keepResult(step.r, answer);
+      if (typeof step.dl === "string") download(answer, step.dl);
       if (step.out) clearSaved(step.out);
     } else if (step.t === "st") {
       if (stateApi) stateApi.update(step.g, step.ups);
@@ -681,6 +870,10 @@ async function run(steps, scope) {
       var given2 = {};
       Object.keys(step.p).forEach(function (key) { given2[key] = fill(step.p[key], scope); });
       await browserAction(step.type, given2);
+    } else if (step.t === "f") {
+      var kept = await fileAction(step, scope);
+      if (step.r) scope[step.r] = kept;
+      if (step.keep && step.r) keepResult(step.r, kept);
     } else if (step.t === "text") {
       var els = list('[data-nid="' + step.el + '"]');
       if (els.length === 0) throw { code: "no-element", message: "The element is not on the page." };
@@ -710,18 +903,31 @@ function markBusy(el) {
     el.removeAttribute("aria-busy");
   };
 }
-function start(steps, el) {
+var inflight = new WeakMap();
+// One trigger of one element runs once at a time: while it is still running, the same trigger on
+// that element is ignored (no stacked requests from rapid clicks). Other triggers and elements run.
+function claim(el, key) {
+  var held = inflight.get(el);
+  if (!held) { held = {}; inflight.set(el, held); }
+  if (held[key]) return null;
+  held[key] = true;
+  return function () { delete held[key]; };
+}
+function start(steps, el, key) {
+  var free = el && key ? claim(el, key) : function () {};
+  if (!free) return;
   navigated = false;
   after = null;
-  var scope = { form: formValues() };
+  var scope = { form: formValues(), results: keptResults };
   var done = markBusy(el);
   run(steps, scope).then(function () {
     done();
+    free();
     var next = after;
     after = null;
     if (!next || navigated) return;
     if (next.redirect === null) location.reload(); else open(next.redirect, false);
-  }, done);
+  }, function () { done(); free(); });
 }
 function nearest(target, key) {
   var el = target instanceof Element ? target.closest("[data-nid]") : null;
@@ -742,7 +948,7 @@ function isControl(target) { return target instanceof Element && target.matches(
 list("[data-nxt-field]").forEach(syncClear);
 document.addEventListener("click", function (e) {
   var clicked = hitOf(e.target, "click");
-  if (clicked) start(clicked.steps, clicked.el);
+  if (clicked) start(clicked.steps, clicked.el, "click");
   var el = e.target instanceof Element ? e.target : null;
   var hit = fieldOf(el);
   var toggle = el && hit ? el.closest("[data-nxt-toggle]") : null;
@@ -764,7 +970,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key !== "Enter" || e.isComposing || !hit || !(e.target instanceof HTMLInputElement) || !isControl(e.target) || e.target.disabled) return;
   var el = hit.field.closest("[data-nid]");
   var id = el ? attr(el, "data-nid") : "";
-  if (el && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id].submit) start(flowData.flows[id].submit);
+  if (el && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id].submit) start(flowData.flows[id].submit, el, "submit");
 });
 document.addEventListener("input", function (e) {
   var hit = fieldOf(e.target);
@@ -800,18 +1006,18 @@ function numSetting(id, key, name, fallback) {
   return raw !== "" && isFinite(n) ? n : fallback;
 }
 function textSetting(id, key, name, fallback) { return settingOf(id, key, name) || fallback; }
-document.addEventListener("dblclick", function (e) { var hit = hitOf(e.target, "doubleClick"); if (hit) start(hit.steps, hit.el); });
+document.addEventListener("dblclick", function (e) { var hit = hitOf(e.target, "doubleClick"); if (hit) start(hit.steps, hit.el, "doubleClick"); });
 document.addEventListener("contextmenu", function (e) {
   var hit = hitOf(e.target, "secondaryClick");
   if (!hit) return;
   e.preventDefault();
-  start(hit.steps, hit.el);
+  start(hit.steps, hit.el, "secondaryClick");
 });
 var holdTimer = 0;
 document.addEventListener("pointerdown", function (e) {
   window.clearTimeout(holdTimer);
   var hit = e.button === 0 ? hitOf(e.target, "clickHold") : null;
-  if (hit) holdTimer = window.setTimeout(function () { start(hit.steps); }, numSetting(hit.id, "clickHold", "holdMs", 500));
+  if (hit) holdTimer = window.setTimeout(function () { start(hit.steps, hit.el, "clickHold"); }, numSetting(hit.id, "clickHold", "holdMs", 500));
 });
 ["pointerup", "pointercancel", "pointerleave"].forEach(function (type) {
   document.addEventListener(type, function () { window.clearTimeout(holdTimer); });
@@ -820,7 +1026,7 @@ function crossing(type, key) {
   document.addEventListener(type, function (e) {
     var hit = hitOf(e.target, key);
     var related = e.relatedTarget;
-    if (hit && !(related instanceof Node && hit.el.contains(related))) start(hit.steps);
+    if (hit && !(related instanceof Node && hit.el.contains(related))) start(hit.steps, hit.el, key);
   });
 }
 crossing("mouseover", "hoverStart");
