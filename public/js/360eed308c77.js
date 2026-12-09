@@ -434,16 +434,34 @@ async function run(steps, scope) {
     }
   }
 }
-function start(steps) {
+var busyRuns = new WeakMap();
+// A button that uses the loading state shows its loading icon while an action runs on it. Several
+// runs at once keep it busy until the last one ends; an error clears it too.
+function markBusy(el) {
+  if (!el || !el.hasAttribute("data-nxt-has-loading")) return function () {};
+  busyRuns.set(el, (busyRuns.get(el) || 0) + 1);
+  el.setAttribute("data-nxt-busy", "");
+  el.setAttribute("aria-busy", "true");
+  return function () {
+    var left = (busyRuns.get(el) || 1) - 1;
+    busyRuns.set(el, left);
+    if (left > 0) return;
+    el.removeAttribute("data-nxt-busy");
+    el.removeAttribute("aria-busy");
+  };
+}
+function start(steps, el) {
   navigated = false;
   after = null;
   var scope = { form: formValues() };
+  var done = markBusy(el);
   run(steps, scope).then(function () {
+    done();
     var next = after;
     after = null;
     if (!next || navigated) return;
     if (next.redirect === null) location.reload(); else open(next.redirect, false);
-  }, function () {});
+  }, done);
 }
 function nearest(target, key) {
   var el = target instanceof Element ? target.closest("[data-nid]") : null;
@@ -463,8 +481,8 @@ function fieldOf(target) {
 function isControl(target) { return target instanceof Element && target.matches("[data-nxt-control]"); }
 list("[data-nxt-field]").forEach(syncClear);
 document.addEventListener("click", function (e) {
-  var steps = nearest(e.target, "click");
-  if (steps) start(steps);
+  var clicked = hitOf(e.target, "click");
+  if (clicked) start(clicked.steps, clicked.el);
   var el = e.target instanceof Element ? e.target : null;
   var hit = fieldOf(el);
   var toggle = el && hit ? el.closest("[data-nxt-toggle]") : null;
@@ -522,12 +540,12 @@ function numSetting(id, key, name, fallback) {
   return raw !== "" && isFinite(n) ? n : fallback;
 }
 function textSetting(id, key, name, fallback) { return settingOf(id, key, name) || fallback; }
-document.addEventListener("dblclick", function (e) { var hit = hitOf(e.target, "doubleClick"); if (hit) start(hit.steps); });
+document.addEventListener("dblclick", function (e) { var hit = hitOf(e.target, "doubleClick"); if (hit) start(hit.steps, hit.el); });
 document.addEventListener("contextmenu", function (e) {
   var hit = hitOf(e.target, "secondaryClick");
   if (!hit) return;
   e.preventDefault();
-  start(hit.steps);
+  start(hit.steps, hit.el);
 });
 var holdTimer = 0;
 document.addEventListener("pointerdown", function (e) {
