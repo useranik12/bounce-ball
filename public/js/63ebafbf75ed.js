@@ -144,6 +144,10 @@ function formValues() {
   });
   return out;
 }
+// The values an expression reads from state, typed as the builder types them (a number, a true or false, or text).
+function withState(scope) {
+  return stateApi ? Object.assign({}, scope, { state: stateApi.typed("state"), app: stateApi.typed("app") }) : scope;
+}
 function toText(value) {
   if (value === null || value === undefined) return "";
   if (value === true) return "true";
@@ -151,6 +155,8 @@ function toText(value) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 function valueOf(path, scope) {
+  // A variable of state, as the page shows it.
+  if (path[0] === "@") return stateApi ? stateApi.read([path[1], path[2]]) : "";
   var value = scope;
   for (var i = 0; i < path.length; i += 1) {
     if (value === null || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, path[i])) return undefined;
@@ -161,7 +167,7 @@ function valueOf(path, scope) {
 function fill(template, scope) {
   return template.map(function (part) {
     if (typeof part === "string") return part;
-    if (typeof part === "number") return toText(fx[part](scope));
+    if (typeof part === "number") return toText(fx[part](withState(scope)));
     return toText(valueOf(part, scope));
   }).join("");
 }
@@ -171,7 +177,13 @@ const truthy = (text) => ["true", "1", "yes", "on"].includes(lower(text));
 const operandText = (operand, valueOf) =>
   operand.map((part) => (typeof part === "string" ? part : valueOf(part))).join("");
 
-function testHolds(test, valueOf) {
+const TEXT_OPS = ["equals", "notEquals", "contains", "notContains", "startsWith", "endsWith", "isEmpty", "isNotEmpty", "isTrue", "isFalse"];
+const isTyped = (operand) => operand.length === 1 && typeof operand[0] !== "string" && operand[0][0] === "val";
+const operandValue = (operand, valueOf) => (isTyped(operand) ? valueOf(operand[0]) : operandText(operand, valueOf));
+
+function testHolds(test, valueOf, judge) {
+  if (judge && (!TEXT_OPS.includes(test.o) || isTyped(test.l) || isTyped(test.r)))
+    return judge(test.o, operandValue(test.l, valueOf), operandValue(test.r, valueOf));
   const left = operandText(test.l, valueOf);
   const right = operandText(test.r, valueOf);
   switch (test.o) {
@@ -201,9 +213,9 @@ function testHolds(test, valueOf) {
 }
 
 /** Whether a condition group holds (an empty group holds). */
-function groupHolds(group, valueOf) {
+function groupHolds(group, valueOf, judge) {
   if (group.i.length === 0) return true;
-  const test = (item) => ("m" in item ? groupHolds(item, valueOf) : testHolds(item, valueOf));
+  const test = (item) => ("m" in item ? groupHolds(item, valueOf, judge) : testHolds(item, valueOf, judge));
   return group.m === "all" ? group.i.every(test) : group.i.some(test);
 }
 
@@ -213,7 +225,7 @@ function groupHolds(group, valueOf) {
 function holds(c, scope) {
   return groupHolds(c.g, function (path) {
     if (path[0] === "flow") return toText(valueOf(path[1].split("."), scope));
-    if (path[0] === "fx") return toText(fx[Number(path[1])](scope));
+    if (path[0] === "fx") return toText(fx[Number(path[1])](withState(scope)));
     return stateApi ? stateApi.read(path) : "";
   });
 }
@@ -273,6 +285,85 @@ function clearSaved(keep) {
   } catch (e) { /* storage is blocked */ }
 }
 
+var CLASS_NAME = new RegExp("^-?[_a-zA-Z][_a-zA-Z0-9-]*$");
+var HTML_ID = new RegExp("^[A-Za-z][A-Za-z0-9_:.-]*$");
+var BOOLEAN_ATTRS = ["required","disabled","readonly","checked","selected","multiple","hidden","autofocus"];
+var URL_ATTRS = ["href", "src", "poster", "action", "formaction"];
+var SETTABLE = ["title","role","tabindex","lang","dir","alt","name","type","value","placeholder","for","href","target","rel","src","srcset","sizes","loading","download","width","height","autocomplete","required","disabled","readonly","checked","selected","multiple","min","max","step","pattern","maxlength","minlength","rows","cols","colspan","rowspan","hidden","draggable","contenteditable","spellcheck","autofocus","inputmode","enterkeyhint","accesskey","translate"];
+var BLOCKED_ATTRS = ["id", "class", "style", "srcdoc", "data-nid"];
+function attributeAllowed(name) {
+  if (!/^[a-z][a-z0-9-]*$/.test(name) || name.length > 64 || BLOCKED_ATTRS.indexOf(name) >= 0) return false;
+  if (name.indexOf("on") === 0) return false;
+  return /^(aria|data)-[a-z0-9-]+$/.test(name) || SETTABLE.indexOf(name) >= 0;
+}
+var edits = {};
+var editCount = 0;
+function editOf(id) {
+  if (!edits[id]) {
+    if (editCount >= 200) throw problemOf("too-many", "Too many elements were edited on this page.");
+    editCount += 1;
+    edits[id] = { add: [], remove: [], id: undefined, attrs: {} };
+  }
+  return edits[id];
+}
+function writeAttribute(el, name, value) {
+  if (BOOLEAN_ATTRS.indexOf(name) >= 0) {
+    if (value === "false") el.removeAttribute(name); else el.setAttribute(name, "true");
+  } else if (URL_ATTRS.indexOf(name) >= 0) {
+    var link = safeUrl(value);
+    if (link === "") el.removeAttribute(name); else el.setAttribute(name, link);
+  } else el.setAttribute(name, value);
+}
+function safeUrl(raw) {
+  var link = raw.trim();
+  if (link === "") return "";
+  return SAFE_LINK.test(link) || !/^[a-z][a-z0-9+.-]*:/i.test(link) ? link : "";
+}
+function editTargets(p) {
+  var id = (p.element || "").trim();
+  if (id === "") throw problemOf("no-element", "Choose the element to change.");
+  var els = Array.prototype.slice.call(document.querySelectorAll('[data-nid="' + id.replace(/["\\]/g, "") + '"]'));
+  if (els.length === 0) throw problemOf("no-element", "The element is not on the page.");
+  return { id: id, els: els };
+}
+// A part of the page the state draws again comes back as the page first wrote it: the changes these
+// actions made to its elements are written onto it again.
+function reapplyEdits(rootNode) {
+  if (!edits) return;
+  Object.keys(edits).forEach(function (id) {
+    var edit = edits[id];
+    var found = rootNode.querySelectorAll ? rootNode.querySelectorAll('[data-nid="' + id + '"]') : [];
+    Array.prototype.forEach.call(found, function (el) {
+      edit.add.forEach(function (name) { el.classList.add(name); });
+      edit.remove.forEach(function (name) { el.classList.remove(name); });
+      if (edit.id === null) el.removeAttribute("id"); else if (edit.id !== undefined) el.id = edit.id;
+      Object.keys(edit.attrs).forEach(function (name) {
+        if (edit.attrs[name] === null) el.removeAttribute(name); else writeAttribute(el, name, edit.attrs[name]);
+      });
+    });
+  });
+}
+function editClass(mode, p) {
+  var name = (p.className || "").trim();
+  if (!CLASS_NAME.test(name)) throw problemOf("bad-class", '"' + name + '" is not a valid class name.');
+  var t = editTargets(p);
+  var on = mode === "toggle" ? !t.els[0].classList.contains(name) : mode === "add";
+  t.els.forEach(function (el) { el.classList.toggle(name, on); });
+  var edit = editOf(t.id);
+  if (on) {
+    edit.remove = edit.remove.filter(function (n) { return n !== name; });
+    if (edit.add.indexOf(name) < 0) edit.add.push(name);
+  } else {
+    edit.add = edit.add.filter(function (n) { return n !== name; });
+    if (edit.remove.indexOf(name) < 0) edit.remove.push(name);
+  }
+}
+function editAttributeName(p) {
+  var name = (p.name || "").trim().toLowerCase();
+  if (!attributeAllowed(name)) throw problemOf("bad-attribute", 'The attribute "' + name + '" cannot be set.');
+  return name;
+}
+function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 var SAFE_LINK = /^(https?:|mailto:|tel:|\/|#|\.\/|\.\.\/)/i;
 var sounds = {};
 function problemOf(code, message) { return { code: code, message: message }; }
@@ -379,6 +470,85 @@ function showToast(p) {
   var hide = numberOf(p.hideAfterMs, 5000);
   if (hide > 0) timer = window.setTimeout(close, hide);
 }
+
+// Date, time and color pickers: the browser's own picker on a hidden input (only right after a click).
+var openPicker = null;
+function pickValue(request) {
+  if (openPicker) openPicker();
+  return new Promise(function (resolve, reject) {
+    var input = document.createElement("input");
+    input.type = request.type;
+    if (request.value) input.value = request.value;
+    if (request.min) input.min = request.min;
+    if (request.max) input.max = request.max;
+    input.tabIndex = -1;
+    input.setAttribute("aria-hidden", "true");
+    input.style.cssText = "position:fixed;left:50%;top:50%;width:1px;height:1px;opacity:0;pointer-events:none";
+    var done = false;
+    var timer = 0;
+    function finish(value) {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      if (openPicker === cancel) openPicker = null;
+      input.remove();
+      resolve(value);
+    }
+    function cancel() { finish(null); }
+    openPicker = cancel;
+    input.addEventListener("change", function () { finish(input.value || null); });
+    input.addEventListener("cancel", cancel);
+    if (request.type !== "color") input.addEventListener("blur", function () { window.setTimeout(function () { if (!done) cancel(); }, 250); });
+    timer = window.setTimeout(cancel, 600000);
+    document.body.append(input);
+    try {
+      input.focus({ preventScroll: true });
+      input.showPicker();
+    } catch (e) {
+      done = true;
+      window.clearTimeout(timer);
+      input.remove();
+      reject(problemOf("picker-blocked", "The browser only opens a picker right after a click. Put this action first in a click flow."));
+    }
+  });
+}
+function two(n) { return String(n).length < 2 ? "0" + n : String(n); }
+function pickerInputValue(mode, text) {
+  var t = (text || "").trim();
+  if (t === "") return "";
+  if (mode === "time") {
+    var m = /^(\d{1,2}):(\d{2})/.exec(t);
+    return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? two(Number(m[1])) + ":" + m[2] : "";
+  }
+  var d = /^\d{4}-\d{2}-\d{2}$/.test(t) ? new Date(t + "T00:00") : new Date(t);
+  if (isNaN(d.getTime())) return "";
+  var date = d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+  return mode === "date" ? date : date + "T" + two(d.getHours()) + ":" + two(d.getMinutes());
+}
+function coordinateOf(value, label, limit) {
+  var n = Number((value || "").trim());
+  if ((value || "").trim() === "" || !isFinite(n) || Math.abs(n) > limit)
+    throw problemOf("bad-coordinates", label + " must be a number between -" + limit + " and " + limit + ".");
+  return String(n);
+}
+function mapUrlOf(p) {
+  var byAddress = p.mode !== "coordinates";
+  var provider = p.provider || "google";
+  var where, lat = "", lng = "";
+  if (byAddress) {
+    where = (p.address || "").trim();
+    if (where === "") throw problemOf("no-address", "Write the address to show.");
+  } else {
+    lat = coordinateOf(p.latitude, "Latitude", 90);
+    lng = coordinateOf(p.longitude, "Longitude", 180);
+    where = lat + "," + lng;
+  }
+  if (provider === "apple") return "https://maps.apple.com/" + queryOf(byAddress ? { q: where } : { ll: where });
+  if (provider === "osm")
+    return byAddress ? "https://www.openstreetmap.org/search" + queryOf({ query: where })
+      : "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lng + "#map=16/" + lat + "/" + lng;
+  return "https://www.google.com/maps/search/" + queryOf({ api: "1", query: where });
+}
 function browserAction(type, p) {
   if (type === "scrollTo") {
     var target = p.element ? document.querySelector('[data-nid="' + p.element + '"]') : null;
@@ -391,6 +561,36 @@ function browserAction(type, p) {
   } else if (type === "launchUrl") {
     var url = linkOf(p.url || "", "The URL");
     if (p.newTab === "true") window.open(url, "_blank", "noopener,noreferrer"); else open(url, false);
+  } else if (type === "launchMap") {
+    window.open(mapUrlOf(p), "_blank", "noopener,noreferrer");
+  } else if (type === "share") {
+    if (typeof navigator.share !== "function") throw problemOf("not-supported", "This browser cannot open a share sheet.");
+    var shared = (p.url || "").trim();
+    var link = shared === "" ? undefined : linkOf(shared, "The URL");
+    return navigator.share({ title: p.title || undefined, text: p.text || undefined, url: link }).catch(function (error) {
+      // Closing the share sheet is a choice, not a failure.
+      if (error && error.name === "AbortError") return null;
+      throw problemOf("share-failed", "The share sheet could not open.");
+    });
+  } else if (type === "picker.date") {
+    var mode = p.mode || "date";
+    if (mode !== "date" && mode !== "time" && mode !== "datetime") throw problemOf("bad-mode", "Choose date, time or date and time.");
+    var min = pickerInputValue(mode, p.min);
+    var max = pickerInputValue(mode, p.max);
+    var request = { type: mode === "datetime" ? "datetime-local" : mode, value: pickerInputValue(mode, p.initial) };
+    if (min) request.min = min;
+    if (max) request.max = max;
+    return pickValue(request).then(function (raw) {
+      if (raw === null) return null;
+      if (mode !== "datetime") return raw;
+      var at = new Date(raw);
+      return isNaN(at.getTime()) ? raw : at.toISOString();
+    });
+  } else if (type === "picker.color") {
+    var initial = (p.initial || "").trim();
+    return pickValue({ type: "color", value: /^#[0-9a-f]{6}$/i.test(initial) ? initial : "#000000" }).then(function (raw) {
+      return raw === null ? null : raw.toLowerCase();
+    });
   } else if (type === "mailto") {
     var to = (p.to || "").trim();
     if (to === "") throw problemOf("no-recipient", "Write who the email is for.");
@@ -438,6 +638,37 @@ function browserAction(type, p) {
   } else if (type === "toast.dismiss") {
     if (p.which === "all") toasts.slice().forEach(function (t) { t.close(); });
     else if (toasts.length > 0) toasts[toasts.length - 1].close();
+  } else if (type === "class.add" || type === "class.remove" || type === "class.toggle") {
+    editClass(type.slice(6), p);
+  } else if (type === "id.set") {
+    var newId = (p.id || "").trim();
+    if (!HTML_ID.test(newId) || newId.length > 64) throw problemOf("bad-id", '"' + newId + '" is not a valid ID.');
+    var idSet = editTargets(p);
+    idSet.els.forEach(function (el) { el.id = newId; });
+    editOf(idSet.id).id = newId;
+  } else if (type === "id.remove") {
+    var idGone = editTargets(p);
+    idGone.els.forEach(function (el) { el.removeAttribute("id"); });
+    editOf(idGone.id).id = null;
+  } else if (type === "attribute.set") {
+    var attrName = editAttributeName(p);
+    var attrValue = p.value || "";
+    var attrSet = editTargets(p);
+    attrSet.els.forEach(function (el) { writeAttribute(el, attrName, attrValue); });
+    editOf(attrSet.id).attrs[attrName] = attrValue;
+  } else if (type === "attribute.remove") {
+    var attrGone = editAttributeName(p);
+    var attrOff = editTargets(p);
+    attrOff.els.forEach(function (el) { el.removeAttribute(attrGone); });
+    editOf(attrOff.id).attrs[attrGone] = null;
+  } else if (type.indexOf("video.") === 0 || type.indexOf("audio.") === 0) {
+    if (typeof playerAction !== "function") throw problemOf("no-element", "The player is not on the page.");
+    return playerAction(type.slice(6), p);
+  } else if (type === "wait") {
+    return sleep(Math.max(0, numberOf(p.durationMs, 0)));
+  } else if (type === "debug.log") {
+    // Debug Log writes in preview and Test runs only, never on the live site.
+    return null;
   } else if (type === "navigateBack") {
     navigated = true;
     window.history.back();
@@ -566,6 +797,68 @@ async function fileAction(step, scope) {
   return { status: sent.status, etag: sent.headers.get("etag") || "" };
 }
 
+// What a filled bound value must look like (the builder's own rules; an empty value keeps the saved setting).
+function boundProblem(key, text) {
+  var t = text.trim();
+  if (t === "") return null;
+  var n = Number(t);
+  var whole = Number.isInteger(n);
+  if (key === "limit") return whole && n >= 0 && n <= 1000 ? null : "Rows must be a whole number from 0 to 1000, 0 for all (got \"" + text + "\").";
+  if (key === "offset") return whole && n >= 0 && n <= 100000 ? null : "Offset must be a whole number from 0 to 100000 (got \"" + text + "\").";
+  if (key === "orderColumn") return /^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(t) ? null : "\"" + text + "\" is not a column name.";
+  return /^(asc|desc)$/i.test(t) ? null : "Direction must be asc or desc (got \"" + text + "\").";
+}
+// Refresh Query: asks the page again for the rows of one loop with the query the action saved, and swaps them in.
+async function refreshLoop(step, scope) {
+  var loop = document.querySelector('[data-nx-loop="' + step.id + '"]');
+  var values = null;
+  if (step.vals) {
+    values = step.vals.map(function (t) { return fill(t, scope); });
+    step.chk.forEach(function (c) {
+      var problem = boundProblem(c[1], values[c[0]] || "");
+      if (problem) throw { code: "bad-value", message: problem };
+    });
+    if (values.some(function (v) { return v.indexOf("{{") >= 0; })) throw { code: "bad-value", message: "A query value cannot hold {{ }}." };
+  }
+  if (!loop) throw { code: "no-query", message: "That query loop is not on this page, or it is inside another loop." };
+  var headers = { "x-nx-loop": step.id, "x-nx-refresh": step.nd };
+  if (values) headers["x-nx-values"] = encodeURIComponent(JSON.stringify(values));
+  if ((headers["x-nx-values"] || "").length > 7000) throw { code: "bad-value", message: "The values are too long to send." };
+  loop.setAttribute("aria-busy", "true");
+  try {
+    var response = await fetch(location.href, { headers: headers, cache: "no-store", credentials: "same-origin" });
+    if (!response.ok || response.redirected) throw { code: "no-query", message: "That query loop is not on this page, or it is inside another loop." };
+    loop.innerHTML = await response.text();
+    // A later reload of the loop (a change of its table) runs the same refresh.
+    loop.setAttribute("data-nx-refresh", step.nd);
+    if (values) loop.setAttribute("data-nx-values", headers["x-nx-values"]); else loop.removeAttribute("data-nx-values");
+  } finally {
+    loop.removeAttribute("aria-busy");
+  }
+}
+// Rebuild Page and Rebuild Element: the loops are drawn again by the page; everything else on it already follows state.
+async function reloadLoop(loop) {
+  var headers = { "x-nx-loop": loop.getAttribute("data-nx-loop") };
+  if (loop.hasAttribute("data-nx-refresh")) headers["x-nx-refresh"] = loop.getAttribute("data-nx-refresh");
+  if (loop.hasAttribute("data-nx-values")) headers["x-nx-values"] = loop.getAttribute("data-nx-values");
+  loop.setAttribute("aria-busy", "true");
+  try {
+    var response = await fetch(location.href, { headers: headers, cache: "no-store", credentials: "same-origin" });
+    if (response.ok && !response.redirected) loop.innerHTML = await response.text();
+  } finally {
+    loop.removeAttribute("aria-busy");
+  }
+}
+async function rebuild(step) {
+  if (step.el === "") {
+    await Promise.all(list("[data-nx-loop]").map(reloadLoop));
+    return;
+  }
+  var el = document.querySelector('[data-nid="' + step.el + '"]');
+  if (!el || (el.parentElement && el.parentElement.closest("[data-nx-loop]")))
+    throw { code: "not-redrawable", message: "This element is not on the page, or it is inside a query loop (rebuild the loop instead)." };
+  if (el.hasAttribute("data-nx-loop")) await reloadLoop(el);
+}
 async function run(steps, scope) {
   for (var i = 0; i < steps.length; i += 1) {
     var step = steps[i];
@@ -579,7 +872,7 @@ async function run(steps, scope) {
       if (typeof step.dl === "string") download(answer, step.dl);
       if (step.out) clearSaved(step.out);
     } else if (step.t === "st") {
-      if (stateApi) stateApi.update(step.g, step.ups);
+      if (stateApi) stateApi.update(step.g, step.ups.map(function (u) { return { n: u.n, op: u.op, value: fill(u.value, scope) }; }));
     } else if (step.t === "try") {
       try { await run(step.body, scope); }
       catch (error) {
@@ -609,7 +902,8 @@ async function run(steps, scope) {
     } else if (step.t === "b") {
       var given2 = {};
       Object.keys(step.p).forEach(function (key) { given2[key] = fill(step.p[key], scope); });
-      await browserAction(step.type, given2);
+      var answered = await browserAction(step.type, given2);
+      if (step.r) scope[step.r] = answered === undefined ? null : answered;
     } else if (step.t === "f") {
       var kept = await fileAction(step, scope);
       if (step.r) scope[step.r] = kept;
@@ -619,6 +913,10 @@ async function run(steps, scope) {
       if (els.length === 0) throw { code: "no-element", message: "The element is not on the page." };
       var text = fill(step.text, scope);
       els.forEach(function (el) { el.textContent = text; });
+    } else if (step.t === "rf") {
+      await refreshLoop(step, scope);
+    } else if (step.t === "rb") {
+      await rebuild(step);
     } else if (step.t === "go") {
       open(step.href, step.replace);
     } else if (step.t === "reload") {
@@ -697,6 +995,7 @@ document.addEventListener("click", function (e) {
     control.value = "";
     syncClear(hit.field);
     control.focus();
+    announce(hit.field, control, "input");
   }
   if (toggle && control instanceof HTMLInputElement) {
     var show = control.type === "password";
@@ -712,12 +1011,55 @@ document.addEventListener("keydown", function (e) {
   var id = el ? attr(el, "data-nid") : "";
   if (el && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id].submit) start(flowData.flows[id].submit, el, "submit");
 });
+// Field triggers: what one edit of a field fires depends on how the field holds its value.
+var FIELD_SHAPES = ["text", "check", "one", "many", "pin", "number", "date"];
+function shapeOf(field) {
+  var kind = attr(field, "data-nxt-kind") || "text";
+  return FIELD_SHAPES.indexOf(kind) >= 0 ? kind : "text";
+}
+function pinFull(field) {
+  var cells = controlsOf(field);
+  return cells.length > 0 && cells.every(function (c) { return c.value !== ""; });
+}
+function editTriggers(field, control, via, wasFull) {
+  var shape = shapeOf(field);
+  var range = control instanceof HTMLInputElement && control.type === "range";
+  if (shape === "number") {
+    if (range) return via === "change" ? ["field.selected"] : [];
+    return via === "input" ? ["field.countChange"] : [];
+  }
+  if (via === "change") return [];
+  if (shape === "text") return ["field.change"];
+  if (shape === "check") {
+    if (field.hasAttribute("data-nxt-provider")) return control instanceof HTMLInputElement && control.checked ? ["field.verified"] : [];
+    if (control instanceof HTMLInputElement && control.getAttribute("role") === "switch") return ["field.change"];
+    return [control instanceof HTMLInputElement && control.checked ? "field.checked" : "field.unchecked"];
+  }
+  if (shape === "pin") return pinFull(field) && !wasFull ? ["field.change", "field.complete"] : ["field.change"];
+  return ["field.selected"];
+}
+var pinWas = new WeakMap();
+list('[data-nxt-kind="pin"]').forEach(function (field) { pinWas.set(field, pinFull(field)); });
+function announce(field, control, via) {
+  var was = pinWas.get(field) || false;
+  if (shapeOf(field) === "pin") pinWas.set(field, pinFull(field));
+  var owner = field.closest("[data-nid]");
+  var id = owner ? attr(owner, "data-nid") : "";
+  editTriggers(field, control, via, was).forEach(function (trigger) {
+    if (id && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id][trigger]) start(flowData.flows[id][trigger], owner, trigger);
+  });
+}
 document.addEventListener("input", function (e) {
   var hit = fieldOf(e.target);
   if (!hit || !isControl(e.target)) return;
   syncClear(hit.field);
   var when = attr(hit.form, "data-nxt-validate-on") || "blurThenChange";
   if (when === "change" || (when === "blurThenChange" && touched.has(hit.field))) checkField(hit.form, hit.field, true);
+  announce(hit.field, e.target, "input");
+});
+document.addEventListener("change", function (e) {
+  var hit = fieldOf(e.target);
+  if (hit && isControl(e.target)) announce(hit.field, e.target, "change");
 });
 document.addEventListener("focusout", function (e) {
   var hit = fieldOf(e.target);
@@ -773,6 +1115,26 @@ crossing("mouseover", "hoverStart");
 crossing("mouseout", "hoverEnd");
 crossing("focusin", "focus");
 crossing("focusout", "blur");
+crossing("focusin", "field.focus");
+crossing("focusout", "field.blur");
+// Image triggers: load and error do not bubble, so they are caught on the way down; an image that
+// finished before this script ran is reported once, here.
+function imageHit(img, name) {
+  var id = attr(img, "data-nid");
+  return id && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id][name] ? flowData.flows[id][name] : null;
+}
+[["load", "image.loaded"], ["error", "image.loadError"]].forEach(function (pair) {
+  document.addEventListener(pair[0], function (e) {
+    if (!(e.target instanceof HTMLImageElement)) return;
+    var steps = imageHit(e.target, pair[1]);
+    if (steps) start(steps);
+  }, true);
+});
+list("img[data-nid]").forEach(function (img) {
+  if (!img.complete || !img.getAttribute("src")) return;
+  var steps = imageHit(img, img.naturalWidth > 0 ? "image.loaded" : "image.loadError");
+  if (steps) start(steps);
+});
 function watchViewport(el, id, key) {
   if (typeof IntersectionObserver !== "function") return;
   var amount = Math.min(100, Math.max(0, numSetting(id, key, "amount", 0))) / 100;
@@ -831,6 +1193,35 @@ Object.keys(flowData.flows).forEach(function (id) {
     if (entry[pair[1]]) window.addEventListener(pair[0], function () { start(entry[pair[1]]); });
   });
 });
+// Video and audio triggers: media events do not bubble, so they are caught on the way down.
+function playerHit(target, name) {
+  var player = target instanceof Element ? target.closest("[data-nxt-media]") : null;
+  var id = player ? attr(player, "data-nid") : "";
+  var key = player ? (attr(player, "data-kind") || "video") + "." + name : "";
+  return player && id && Object.prototype.hasOwnProperty.call(flowData.flows, id) && flowData.flows[id][key] ? { el: player, id: id, key: key, steps: flowData.flows[id][key] } : null;
+}
+[["loadedmetadata", "loaded"], ["play", "played"], ["pause", "paused"], ["ended", "ended"], ["seeked", "seeked"], ["error", "loadError"]].forEach(function (pair) {
+  document.addEventListener(pair[0], function (e) {
+    if (!(e.target instanceof HTMLMediaElement)) return;
+    // A file that plays to the end also pauses; only the end is reported then.
+    if (pair[0] === "pause" && e.target.ended) return;
+    var hit = playerHit(e.target, pair[1]);
+    if (hit) start(hit.steps, hit.el, hit.key);
+  }, true);
+});
+document.addEventListener("player-stopped", function (e) {
+  var hit = playerHit(e.target, "stopped");
+  if (hit) start(hit.steps, hit.el, hit.key);
+}, true);
+var reachedLength = new WeakSet();
+document.addEventListener("timeupdate", function (e) {
+  var media = e.target;
+  if (!(media instanceof HTMLMediaElement)) return;
+  var hit = playerHit(media, "playedLength");
+  if (!hit) return;
+  if (media.currentTime < numSetting(hit.id, hit.key, "seconds", 0)) reachedLength.delete(media);
+  else if (!reachedLength.has(media)) { reachedLength.add(media); start(hit.steps, hit.el, hit.key); }
+}, true);
 document.addEventListener("submit", function (e) {
   if (e.target instanceof Element && e.target.closest("form[data-nxt-form]")) e.preventDefault();
 }, true);

@@ -54,3 +54,11 @@ Steps that send an email link (magic link, password reset, sign-up confirmation,
 need SITE_URL, the public address of this site. Add <SITE_URL>/api/auth/callback to the redirect
 list of your Supabase project (Authentication, URL Configuration). A link works only in the browser
 that asked for it, so a visitor who opens it on another device is sent to the sign-in page.
+
+## Media
+
+The site's images, videos and files are not inside this project: they stay in your own storage
+bucket, and `app/media/` sends each visitor to the right file. Set `MEDIA_S3_ACCESS_KEY_ID` and
+`MEDIA_S3_SECRET_ACCESS_KEY` (a key that can read that bucket) in the host's environment so the site
+can make short-lived links. If the bucket is public, set `MEDIA_PUBLIC_BASE_URL` instead and no keys
+are needed. Keep the bucket's CORS rules for your site's address if scripts load the files.
