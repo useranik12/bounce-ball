@@ -55,6 +55,12 @@ need SITE_URL, the public address of this site. Add <SITE_URL>/api/auth/callback
 list of your Supabase project (Authentication, URL Configuration). A link works only in the browser
 that asked for it, so a visitor who opens it on another device is sent to the sign-in page.
 
+## Content
+
+This site shows posts from your Supabase project. Set SUPABASE_ANON_KEY (the public anon key, never the
+secret admin key) when the site runs; set SUPABASE_URL too when the image does not already carry it.
+When you save a post, a signed request to /api/content refreshes this site at once (see .env.example).
+
 ## Media
 
 The site's images, videos and files are not inside this project: they stay in your own storage
