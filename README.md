@@ -61,6 +61,12 @@ This site shows posts from your Supabase project. Set SUPABASE_ANON_KEY (the pub
 secret admin key) when the site runs; set SUPABASE_URL too when the image does not already carry it.
 When you save a post, a signed request to /api/content refreshes this site at once (see .env.example).
 
+## Comments
+
+Visitors can comment on posts. Set COMMENTS_KEY when the site runs; your content tool shows it under
+Settings, Linked sites. The key can only add comments, and it must stay on the server. Without it the
+comments are shown, but new ones are refused.
+
 ## Media
 
 The site's images, videos and files are not inside this project: they stay in your own storage
