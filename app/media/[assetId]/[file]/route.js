@@ -1,4 +1,5 @@
 import list from "../../../../lib/media.js";
+import { fileOf } from "../../../../lib/posts.js";
 import { signedUrl } from "../../../../lib/media-sign.js";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,7 @@ export const dynamic = "force-dynamic";
 // set, otherwise a fresh signed link made from the keys in the environment.
 export async function GET(_request, { params }) {
   const { assetId } = await params;
-  const item = list.files[assetId];
+  const item = list.files[assetId] ?? (await fileOf(assetId));
   if (!item) return new Response("Not found", { status: 404 });
   const headers = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   const base = (process.env.MEDIA_PUBLIC_BASE_URL || "").replace(/\/+$/, "");
