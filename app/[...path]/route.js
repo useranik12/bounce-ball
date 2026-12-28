@@ -1,7 +1,7 @@
 import { former } from "../../lib/posts.js";
 import { notFound as loadNotFound, pages } from "../../content/index.js";
 
-// Every page is finished HTML written at export time and served as it is.
+// Every page is finished HTML written at build time and served as it is.
 export const dynamic = "force-dynamic";
 
 export async function GET(request, { params }) {

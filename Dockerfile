@@ -17,7 +17,7 @@ RUN addgroup -S app && adduser -S app -G app
 COPY --from=build --chown=app:app /app/.next/standalone ./
 COPY --from=build --chown=app:app /app/.next/static ./.next/static
 COPY --from=build --chown=app:app /app/public ./public
-ENV SUPABASE_URL=https://platform.kovidaa.com
+ENV SUPABASE_URL=https://cnfzkmtraitcpxnckrlf.supabase.co
 RUN node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" > .session-secret && chown app:app .session-secret
 USER app
 EXPOSE 3000

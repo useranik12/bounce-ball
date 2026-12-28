@@ -122,9 +122,9 @@ list("[data-nxt-sticky]").forEach(function (outer) {
   addEventListener("resize", later);
   update();
 });
-var stateApi = null; var fx = [];
+var stateApi = null; var fx = [function(s){return xP(xP(xP(s,"results"),"login_result__VAR"),"email")},function(s){return xP(xP(xP(s,"results"),"login_result__VAR"),"name")},function(s){return xP(xP(s,"results"),"login_result__VAR")}];
 
-var flowData = {"flows":{"545676b9-8e03-43ee-ae2f-f902668bac65":{"click":[{"t":"c","node":"d19c258669d0449e","slots":[[["form","loginForm","email"]],[["form","loginForm","password"]]],"r":"login_result__VAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"equals","l":[["flow","login_result__VAR.email"]],"r":[["flow","form.loginForm.email"]]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Login Success"],"message":["Welcome Back - ",["login_result__VAR","name"]],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}},{"t":"go","href":"/","replace":true}]}],"other":[{"t":"b","type":"toast","p":{"title":["Login Error"],"message":["Error from server: ",["login_result__VAR"]],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}}]}]}},"roots":["004fe052-5503-4669-864f-2b0901a0adc4","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
+var flowData = {"flows":{"545676b9-8e03-43ee-ae2f-f902668bac65":{"click":[{"t":"c","node":"d19c258669d0449e","slots":[[["form","loginForm","email"]],[["form","loginForm","password"]]],"r":"login_result__VAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"equals","l":[["fx","0"]],"r":[["flow","form.loginForm.email"]]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Login Success"],"message":["Welcome Back - ",1],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}},{"t":"go","href":"/","replace":true}]}],"other":[{"t":"b","type":"toast","p":{"title":["Login Error"],"message":["Error from server: ",2],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}}]}]}},"roots":["004fe052-5503-4669-864f-2b0901a0adc4","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var DEFAULTS = {
   required: "This field is required.",
@@ -1129,6 +1129,19 @@ function resetCaptcha(field) {
   if (box && provider !== "honeypot" && !v3) box.checked = false;
 }
 function resetCaptchas() { list(CAPTCHA_FIELD).forEach(resetCaptcha); }
+async function checkCaptcha(field) {
+  var widget = captchaWidgets.get(field);
+  if (!widget) return false;
+  var provider = captchaProvider(field);
+  if (provider === "honeypot" || widget.pass || widget.token) return true;
+  var lib = captchaApi("recaptcha");
+  if (!captchaV3(provider) || !lib || !lib.execute) return false;
+  var box = field.querySelector("[data-nxt-captcha]");
+  try {
+    widget.token = await lib.execute(flowData.captcha.recaptcha.siteKey, { action: (box && box.getAttribute("data-action")) || "submit" });
+  } catch (e) { return false; }
+  return widget.token !== "";
+}
 function rememberCaptchaPass(id, pass) {
   list(CAPTCHA_FIELD).forEach(function (field) {
     if (field.getAttribute("data-nid") !== id) return;
@@ -1510,7 +1523,10 @@ async function ask(step, scope) {
   if (body.captcha && typeof body.captcha.id === "string" && typeof body.captcha.pass === "string") rememberCaptchaPass(body.captcha.id, body.captcha.pass);
   if (body.after && (typeof body.after.redirect === "string" || body.after.redirect === null)) after = body.after;
   // The provider's sign-in page: leave now (the flow goes on, but a page that navigated is not sent on).
-  if (typeof body.go === "string" && /^https?:[/][/]/i.test(body.go)) open(body.go, false);
+  if (typeof body.go === "string" && /^(https?:[/][/]|[/](?![/]))/i.test(body.go)) {
+    if (body.tab) window.open(body.go, "_blank", "noopener");
+    else open(body.go, false);
+  }
   return body.data === undefined ? null : body.data;
 }
 /** After signing out: every value the page saved in this browser goes, except those kept after logout. */
@@ -1793,6 +1809,18 @@ function mapUrlOf(p) {
       : "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lng + "#map=16/" + lat + "/" + lng;
   return "https://www.google.com/maps/search/" + queryOf({ api: "1", query: where });
 }
+function partOf(id, selector, what) {
+  var root = document.querySelector('[data-nid="' + id + '"]');
+  var found = root && root.matches(selector) ? root : root && root.querySelector(selector);
+  if (!found) throw problemOf("no-element", "The " + what + " is not on the page.");
+  return found;
+}
+function placeOf(value, limit, name) {
+  var text = String(value || "").trim();
+  var n = Number(text);
+  if (!text || !isFinite(n) || Math.abs(n) > limit) throw problemOf("bad-place", "The " + name + " must be a number from -" + limit + " to " + limit + ".");
+  return n;
+}
 function browserAction(type, p, onButton) {
   if (type === "scrollTo") {
     var target = p.element ? document.querySelector('[data-nid="' + p.element + '"]') : null;
@@ -1932,6 +1960,25 @@ function browserAction(type, p, onButton) {
   } else if (type.indexOf("video.") === 0 || type.indexOf("audio.") === 0) {
     if (typeof playerAction !== "function") throw problemOf("no-element", "The player is not on the page.");
     return playerAction(type.slice(6), p);
+  } else if (type === "page.meta") {
+    var address = (p.address || "").trim();
+    if (address && !/^[?#]/.test(address)) throw problemOf("bad-address", "What follows the page address starts with ? or #.");
+    if (p.title) document.title = p.title;
+    if (address) window.history.replaceState(window.history.state, "", location.pathname + address);
+  } else if (type === "captcha.check") {
+    var asked = partOf(p.element, "[data-nxt-provider]", "captcha");
+    return typeof checkCaptcha === "function" ? checkCaptcha(asked) : false;
+  } else if (type === "captcha.reset") {
+    var cleared = partOf(p.element, "[data-nxt-provider]", "captcha");
+    if (typeof resetCaptcha === "function") resetCaptcha(cleared);
+  } else if (type === "map.move") {
+    var mapBox = partOf(p.element, "[data-nxt-map]", "map");
+    if (!mapBox.hasAttribute("data-ready")) throw problemOf("no-map", "The map has not been drawn yet.");
+    var wantedZoom = Number(String(p.zoom || "").trim() || NaN);
+    mapBox.dispatchEvent(new CustomEvent("place-map", { detail: {
+      lat: placeOf(p.latitude, 90, "latitude"), lng: placeOf(p.longitude, 180, "longitude"),
+      zoom: isFinite(wantedZoom) ? Math.min(20, Math.max(0, wantedZoom)) : null,
+      marker: p.marker || "", smooth: p.smooth !== "false" } }));
   } else if (type === "wait") {
     return sleep(Math.max(0, numberOf(p.durationMs, 0)));
   } else if (type === "debug.log") {
@@ -2205,8 +2252,25 @@ function filesOf(text) {
     return file;
   });
 }
+/** The project's own storage: the site's server takes the file, checks it and keeps it. */
+async function ownFile(step, scope, file) {
+  var values = step.slots.map(function (t) { return fill(t, scope); });
+  var headers = { "content-type": file.type || "application/octet-stream", "x-nx-values": encodeURIComponent(JSON.stringify(values)) };
+  if (flowData.captcha) headers["x-nx-captcha"] = encodeURIComponent(JSON.stringify(await collectCaptchaProofs()));
+  var response;
+  try {
+    response = await fetch("/api/file?node=" + encodeURIComponent(step.node) + "&name=" + encodeURIComponent(file.name), { method: "POST", headers: headers, body: file, credentials: "same-origin" });
+  } catch (e) {
+    throw { code: "upload-failed", message: "The file could not be sent." };
+  }
+  var body = null;
+  try { body = await response.json(); } catch (e) { body = null; }
+  if (!response.ok || !body || !body.data) throw { code: "upload-failed", message: body && body.error && body.error.message ? body.error.message : "The upload failed." };
+  return body.data;
+}
 /** Asks the site's server for a signed upload address, then sends the bytes straight to Supabase. */
 async function storeFile(step, scope, file) {
+  if (step.own) return await ownFile(step, scope, file);
   var signed = await ask({ node: step.node, slots: step.bucketT ? [step.folder, [file.name], step.bucketT] : [step.folder, [file.name]], run: true }, scope);
   if (!signed || typeof signed.url !== "string" || typeof signed.path !== "string") throw { code: "upload-failed", message: "The upload address could not be made." };
   var body = new FormData();
@@ -2640,13 +2704,25 @@ document.addEventListener("change", function (e) {
   var hit = fieldOf(e.target);
   if (hit && isControl(e.target)) announce(hit.field, e.target, "change");
 });
+// A result painted while the mouse is down moves what is being clicked, so it waits for the click.
+var pressing = false;
+var waiting = [];
+document.addEventListener("mousedown", function (e) { if (e.button === 0) pressing = true; }, true);
+document.addEventListener("mouseup", function () {
+  if (!pressing) return;
+  pressing = false;
+  setTimeout(function () { waiting.splice(0).forEach(function (paint) { paint(); }); }, 0);
+}, true);
 document.addEventListener("focusout", function (e) {
   var hit = fieldOf(e.target);
   if (!hit || !hit.form || !isControl(e.target)) return;
   if (e.relatedTarget instanceof Node && hit.field.contains(e.relatedTarget)) return;
   touched.add(hit.field);
   var when = attr(hit.form, "data-nxt-validate-on") || "blurThenChange";
-  if (when === "blur" || when === "blurThenChange") checkField(hit.form, hit.field, true);
+  if (when !== "blur" && when !== "blurThenChange") return;
+  var paint = function () { checkField(hit.form, hit.field, true); };
+  if (pressing) waiting.push(paint);
+  else paint();
 });
 function hitOf(target, key) {
   var el = target instanceof Element ? target.closest("[data-nid]") : null;
