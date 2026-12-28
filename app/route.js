@@ -9,4 +9,4 @@ export const dynamic = "force-dynamic";
 const defaults = {};
 
 export const GET = (request) =>
-  respond(request, program, defaults, "/", { session: visitorFor, requires: false, login: "", entry: false, after: "", data });
+  respond(request, program, defaults, "/", { session: visitorFor, requires: true, login: "/login", entry: false, after: "", data });
