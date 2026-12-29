@@ -1475,6 +1475,12 @@ function download(answer, name) {
   link.click();
   link.remove();
 }
+/** One click's id and the number of its next server step: the server runs each only once. */
+function newRun() {
+  var bytes = crypto.getRandomValues(new Uint8Array(16));
+  var id = Array.prototype.map.call(bytes, function (b) { return (b + 256).toString(16).slice(1); }).join("");
+  return { id: id, n: 0 };
+}
 async function ask(step, scope) {
   var values = step.slots.map(function (t) { return fill(t, scope); });
   var response;
@@ -1482,7 +1488,7 @@ async function ask(step, scope) {
     response = await fetch(step.run ? flowData.run : flowData.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ node: step.node, values: values, search: location.search, captcha: flowData.captcha ? await collectCaptchaProofs() : undefined }),
+      body: JSON.stringify({ node: step.node, values: values, run: step.run && scope.nxRun ? scope.nxRun.id + ":" + scope.nxRun.n++ : undefined, search: location.search, captcha: flowData.captcha ? await collectCaptchaProofs() : undefined }),
       credentials: "same-origin"
     });
   } catch (e) {
@@ -2482,12 +2488,15 @@ function pageValues() {
   var tag = document.getElementById("nx-scope");
   return tag ? JSON.parse(tag.textContent) : {};
 }
+
 async function run(steps, scope) {
   for (var i = 0; i < steps.length; i += 1) {
     var step = steps[i];
     if (step.t === "v") {
       var ok = validateForm(step.form);
       if (step.out) scope[step.out] = ok;
+    } else if (step.t === "srv") {
+      await serverFlow(step, scope);
     } else if (step.t === "c") {
       var answer = await ask(step, scope);
       if (step.r) scope[step.r] = answer;
@@ -2595,7 +2604,7 @@ function start(steps, el, key) {
   if (!free) return;
   navigated = false;
   after = null;
-  var scope = Object.assign(pageValues(), { form: formValues(), results: keptResults });
+  var scope = Object.assign(pageValues(), { form: formValues(), results: keptResults, nxRun: newRun() });
   var done = markBusy(el);
   run(steps, scope).then(function () {
     done();

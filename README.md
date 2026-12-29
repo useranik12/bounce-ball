@@ -74,3 +74,14 @@ bucket, and `app/media/` sends each visitor to the right file. Set `MEDIA_S3_ACC
 `MEDIA_S3_SECRET_ACCESS_KEY` (a key that can read that bucket) in the host's environment so the site
 can make short-lived links. If the bucket is public, set `MEDIA_PUBLIC_BASE_URL` instead and no keys
 are needed. Keep the bucket's CORS rules for your site's address if scripts load the files.
+
+## Redis
+
+This site uses Redis. `docker compose up -d --build` starts both.
+On another host, run Redis (append only file on, eviction off) and set `REDIS_URL`.
+
+With several copies of the site, give them all one Redis: it shares the rate limits and cache clears.
+
+While Redis is down the pages keep working (read fresh each time), and steps that send or save answer
+"please try again later". `/api/health` reports it. Content cache: `CACHE_SECONDS` and `CACHE_VERSION`
+(`.env.example`). With a mail service, `ALERT_EMAIL` is told after 30 seconds.
