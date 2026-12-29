@@ -12,40 +12,16 @@ function within(root, selector) {
   return found;
 }
 
-var xBad = ["__proto__", "prototype", "constructor", "__defineGetter__", "__lookupGetter__"];
-function xP(o, k) {
-  if (o === null || o === undefined) return undefined;
-  if (typeof k === "string" && xBad.indexOf(k) >= 0) return undefined;
-  if (typeof o === "string") return k === "length" ? o.length : undefined;
-  if (Array.isArray(o)) {
-    if (k === "length") return o.length;
-    var i = typeof k === "number" ? k : /^\d+$/.test(k) ? Number(k) : NaN;
-    return Number.isInteger(i) ? o[i] : undefined;
-  }
-  if (typeof o === "object") return Object.prototype.hasOwnProperty.call(o, String(k)) ? o[String(k)] : undefined;
-  return undefined;
+var X = window.nxX;
+var nxFixed = X.revive("{}");
+function nxF(f) {
+  return function (s) {
+    var out = X.valueOfTag(f, Object.assign({}, nxFixed, X.moment(new Date()), s));
+    return out && out.isLuxonDateTime ? X.toText(out) : out;
+  };
 }
 function xT(v) {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (typeof v === "function") return "";
-  return JSON.stringify(v);
-}
-function xE(v, f) {
-  var empty = v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ||
-    (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
-  return empty ? f : v;
-}
-function xI(c, a, b) { return c ? a : b; }
-function xPlus(l, r) {
-  if (typeof l === "number" && typeof r === "number") return l + r;
-  var out = xT(l) + xT(r);
-  if (out.length > 100000) throw new Error("The text is too long.");
-  return out;
-}
-function xQ(l, r) {
-  return l === r || (l != null && r != null && typeof l !== "object" && typeof r !== "object" && String(l) === String(r));
+  return X.toText(v);
 }
 
 var keptResults = {};
@@ -122,7 +98,7 @@ list("[data-nxt-sticky]").forEach(function (outer) {
   addEventListener("resize", later);
   update();
 });
-var stateApi = null; var fx = [function(s){return xP(xP(xP(s,"results"),"login_result__VAR"),"email")},function(s){return xP(xP(xP(s,"results"),"login_result__VAR"),"name")},function(s){return xP(xP(s,"results"),"login_result__VAR")}];
+var stateApi = null; var fx = [nxF(function(s){return X.pick(X.pick(X.name(s,"results"),"login_result__VAR"),"email")}),nxF(function(s){return X.pick(X.pick(X.name(s,"results"),"login_result__VAR"),"name")}),nxF(function(s){return X.pick(X.name(s,"results"),"login_result__VAR")})];
 
 var flowData = {"flows":{"545676b9-8e03-43ee-ae2f-f902668bac65":{"click":[{"t":"c","node":"d19c258669d0449e","slots":[[["form","loginForm","email"]],[["form","loginForm","password"]]],"r":"login_result__VAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"equals","l":[["fx","0"]],"r":[["flow","form.loginForm.email"]]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Login Success"],"message":["Welcome Back - ",1],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}},{"t":"go","href":"/","replace":true}]}],"other":[{"t":"b","type":"toast","p":{"title":["Login Error"],"message":["Error from server: ",2],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["true"]}}]}]}},"roots":["004fe052-5503-4669-864f-2b0901a0adc4","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -2501,6 +2477,11 @@ async function callBlock(step, scope) {
   await run(block.body, inner);
   if (step.out) scope[step.out] = block.ret ? typedOf(block.ret, inner) : undefined;
 }
+/** The visitor, address and query values the server wrote into the page. */
+function pageValues() {
+  var tag = document.getElementById("nx-scope");
+  return tag ? JSON.parse(tag.textContent) : {};
+}
 async function run(steps, scope) {
   for (var i = 0; i < steps.length; i += 1) {
     var step = steps[i];
@@ -2614,7 +2595,7 @@ function start(steps, el, key) {
   if (!free) return;
   navigated = false;
   after = null;
-  var scope = { form: formValues(), results: keptResults };
+  var scope = Object.assign(pageValues(), { form: formValues(), results: keptResults });
   var done = markBusy(el);
   run(steps, scope).then(function () {
     done();

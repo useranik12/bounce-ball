@@ -12,40 +12,16 @@ function within(root, selector) {
   return found;
 }
 
-var xBad = ["__proto__", "prototype", "constructor", "__defineGetter__", "__lookupGetter__"];
-function xP(o, k) {
-  if (o === null || o === undefined) return undefined;
-  if (typeof k === "string" && xBad.indexOf(k) >= 0) return undefined;
-  if (typeof o === "string") return k === "length" ? o.length : undefined;
-  if (Array.isArray(o)) {
-    if (k === "length") return o.length;
-    var i = typeof k === "number" ? k : /^\d+$/.test(k) ? Number(k) : NaN;
-    return Number.isInteger(i) ? o[i] : undefined;
-  }
-  if (typeof o === "object") return Object.prototype.hasOwnProperty.call(o, String(k)) ? o[String(k)] : undefined;
-  return undefined;
+var X = window.nxX;
+var nxFixed = X.revive("{}");
+function nxF(f) {
+  return function (s) {
+    var out = X.valueOfTag(f, Object.assign({}, nxFixed, X.moment(new Date()), s));
+    return out && out.isLuxonDateTime ? X.toText(out) : out;
+  };
 }
 function xT(v) {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (typeof v === "function") return "";
-  return JSON.stringify(v);
-}
-function xE(v, f) {
-  var empty = v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ||
-    (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
-  return empty ? f : v;
-}
-function xI(c, a, b) { return c ? a : b; }
-function xPlus(l, r) {
-  if (typeof l === "number" && typeof r === "number") return l + r;
-  var out = xT(l) + xT(r);
-  if (out.length > 100000) throw new Error("The text is too long.");
-  return out;
-}
-function xQ(l, r) {
-  return l === r || (l != null && r != null && typeof l !== "object" && typeof r !== "object" && String(l) === String(r));
+  return X.toText(v);
 }
 
 var keptResults = {};
@@ -493,9 +469,9 @@ document.addEventListener("keydown", function (e) {
   else handled = false;
   if (handled) e.preventDefault();
 });
-var stateApi = null; var fx = [function(s){return xP(s,"fetched_models_btnVAR")},function(s){return xE(xP(xP(s,"fetched_models_btnVAR"),"length"),"Unknown")}];
+var stateApi = null; var fx = [nxF(function(s){return X.send(X.send(X.name(s,"$now"),"toFormat",["HH:mm"],false),"toDateTime",[],true)})];
 
-var flowData = {"flows":{"21bd1b71-0211-4024-8598-fdd60983ad13":{"click":[{"t":"c","node":"4752bf5446640eac","slots":[],"run":true,"r":"fetched_models_btnVAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"isNotEmpty","l":[["fx","0"]],"r":[]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Total Models Fetched ",1],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["false"]}}]}],"other":[]}]},"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
+var flowData = {"flows":{"21bd1b71-0211-4024-8598-fdd60983ad13":{"click":[{"t":"c","node":"4752bf5446640eac","slots":[],"run":true,"r":"fetched_models_btnVAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"greaterThan","l":[["flow","queries.fetchModels.count"]],"r":["0"]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Total Models Fetched ",["queries","fetchModels","total"]],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["false"]}},{"t":"c","node":"8bd74b7dd30c46dc","slots":[[["user","email"]],["Fetched ",["queries","fetchModels","count"]," Models"],["Dear ",["user","name"],", total models fetched from ","KAIkjgjjh"," at ",0]],"run":true}]}],"other":[]}]},"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var DEFAULTS = {
   required: "This field is required.",
@@ -2872,6 +2848,11 @@ async function callBlock(step, scope) {
   await run(block.body, inner);
   if (step.out) scope[step.out] = block.ret ? typedOf(block.ret, inner) : undefined;
 }
+/** The visitor, address and query values the server wrote into the page. */
+function pageValues() {
+  var tag = document.getElementById("nx-scope");
+  return tag ? JSON.parse(tag.textContent) : {};
+}
 async function run(steps, scope) {
   for (var i = 0; i < steps.length; i += 1) {
     var step = steps[i];
@@ -2985,7 +2966,7 @@ function start(steps, el, key) {
   if (!free) return;
   navigated = false;
   after = null;
-  var scope = { form: formValues(), results: keptResults };
+  var scope = Object.assign(pageValues(), { form: formValues(), results: keptResults });
   var done = markBusy(el);
   run(steps, scope).then(function () {
     done();
