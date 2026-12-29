@@ -13,7 +13,7 @@ function within(root, selector) {
 }
 
 var X = window.nxX;
-var nxFixed = X.revive("{}");
+var nxFixed = X.revive("{\"appDetails\":{\"name\":\"KAIkjgjjh\",\"moto\":\"Create Beyond Imagination\",\"version\":\"1.0.0\",\"url\":\"https://a.example\",\"login\":\"https://a.example/login\",\"home\":\"https://a.example/\",\"uiMode\":\"light\",\"theme\":\"Main\",\"themes\":[\"Main\"]}}");
 function nxF(f) {
   return function (s) {
     var out = X.valueOfTag(f, Object.assign({}, nxFixed, X.moment(new Date()), s));
@@ -469,9 +469,9 @@ document.addEventListener("keydown", function (e) {
   else handled = false;
   if (handled) e.preventDefault();
 });
-var stateApi = null; var fx = [nxF(function(s){return X.send(X.send(X.name(s,"$now"),"toFormat",["HH:mm"],false),"toDateTime",[],true)})];
+var stateApi = null; var fx = [nxF(function(s){return X.send(X.pick(X.name(s,"appDetails"),"name"),"toUpperCase",[],true)}),nxF(function(s){return X.send(X.name(s,"$now"),"toRelative",["en-US"],true)})];
 
-var flowData = {"flows":{"21bd1b71-0211-4024-8598-fdd60983ad13":{"click":[{"t":"c","node":"4752bf5446640eac","slots":[],"run":true,"r":"fetched_models_btnVAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"greaterThan","l":[["flow","queries.fetchModels.count"]],"r":["0"]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Total Models Fetched ",["queries","fetchModels","total"]],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["false"]}},{"t":"c","node":"8bd74b7dd30c46dc","slots":[[["user","email"]],["Fetched ",["queries","fetchModels","count"]," Models"],["Dear ",["user","name"],", total models fetched from ","KAIkjgjjh"," at ",0]],"run":true}]}],"other":[]}]},"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
+var flowData = {"flows":{"21bd1b71-0211-4024-8598-fdd60983ad13":{"click":[{"t":"c","node":"4752bf5446640eac","slots":[],"run":true,"r":"fetched_models_btnVAR","keep":true},{"t":"if","cases":[{"g":{"m":"all","i":[{"o":"greaterThan","l":[["flow","queries.fetchModels.count"]],"r":["0"]}]},"s":false,"then":[{"t":"b","type":"toast","p":{"title":["Total Models Fetched ",["queries","fetchModels","total"]],"showButton":["false"],"borderStyle":["solid"],"hideAfterMs":["5000"],"hidePrevious":["false"]}},{"t":"c","node":"8bd74b7dd30c46dc","slots":[[["user","email"]],["Fetched ",["queries","fetchModels","count"]," Models"],["Dear ",["user","name"],", total models fetched from ",0," at ",1]],"run":true}]}],"other":[]}]},"a860ffd6-5611-4f0a-a57c-f9219b86491f":{"click":[{"t":"c","node":"2e29eede3a7f10dd","slots":[],"out":[]}]}},"roots":["0fdfcb42-7417-4210-89e0-65bdb8cb5283","d2d9f7af-ca26-435d-9fca-f3ef33413929"],"endpoint":"/api/auth","run":"/api/run"};
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var DEFAULTS = {
   required: "This field is required.",
