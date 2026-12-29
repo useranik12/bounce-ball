@@ -27,6 +27,14 @@ docker build -t site .
 docker run -p 3000:3000 site
 ```
 
+## Settings
+
+Copy `.env.example` to `.env` and fill in what your site uses, or set the same names in your host's
+environment screen. Never commit `.env`. A change takes effect after a restart; values marked as read
+when the image is built need a new build.
+
+## Image
+
 The image installs with `npm ci --ignore-scripts` and runs as a non-root user. `.env.example`
 lists the environment variables that exist (a site without sign-in or data needs none) and whether
 each is read when the image is built or when it runs.
@@ -35,6 +43,7 @@ each is read when the image is built or when it runs.
 
 Any host that builds a Dockerfile works: build with the `Dockerfile` in the root and expose port
 3000. Hosts that build with Node can run `npm ci`, `npm run build` and `npm start` instead.
+Point your domain at port 3000 and serve it over HTTPS.
 
 ## Data
 
@@ -77,11 +86,42 @@ are needed. Keep the bucket's CORS rules for your site's address if scripts load
 
 ## Redis
 
-This site uses Redis. `docker compose up -d --build` starts both.
-On another host, run Redis (append only file on, eviction off) and set `REDIS_URL`.
+This site uses Redis for three things, all short-lived. Your data is not stored there.
 
-With several copies of the site, give them all one Redis: it shares the rate limits and cache clears.
+- A send or a save runs once per click (kept 24 hours).
+- Rate limits are shared by every copy of the site.
+- A content cache clear reaches every copy of the site.
 
-While Redis is down the pages keep working (read fresh each time), and steps that send or save answer
-"please try again later". `/api/health` reports it. Content cache: `CACHE_SECONDS` and `CACHE_VERSION`
-(`.env.example`). With a mail service, `ALERT_EMAIL` is told after 30 seconds.
+## Run with Docker Compose
+
+1. Put your settings in `.env`, with `REDIS_PASSWORD` set to long random letters and digits
+   (`openssl rand -hex 24`). Leave `REDIS_URL` empty.
+2. Run `docker compose up -d --build`. It starts the site and its Redis, which keeps its records
+   in a volume.
+3. Open `/api/health`. It should answer `"redis":"up"`.
+
+A hosting panel that takes a compose file works the same way: add the variables there and point the
+domain at the service `site`, port `3000`.
+
+| Port | What it is |
+| --- | --- |
+| `PORT` | Where the server listens. Fixed to 3000 by the compose file. |
+| `SITE_PORT` | The host machine's port that leads to the site. Compose only. |
+
+Redis has no public port: only the site reaches it.
+
+## Run without Compose, or with several copies
+
+Run one Redis (password, append only file on, eviction off) that every copy can reach privately, and
+set the same `REDIS_URL` on each: `redis://:PASSWORD@HOST:6379`. Do not open Redis to the internet.
+
+## When Redis is down
+
+Pages keep working and are read fresh each time. Steps that send or save answer "please try again
+later". `/api/health` reports it, and with a mail service `ALERT_EMAIL` is told after 30 seconds
+and again when it is back.
+
+## Content cache
+
+On sites with CMS content, `CACHE_SECONDS` sets how long content is kept (0 keeps nothing) and
+a new `CACHE_VERSION` drops everything kept after a restart.
